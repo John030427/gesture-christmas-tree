@@ -4,6 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "prestart": "npm run build",
+    "start": "vite preview --host 127.0.0.1 --port 4173 --strictPort",
     "predev": "node scripts/prepare-vision.js",
     "dev": "vite",
     "prebuild": "node scripts/prepare-vision.js",
