@@ -21,3 +21,8 @@
 .tree-stage{background:#05060d;cursor:grab}
 .tree-stage canvas{position:absolute;inset:0;width:100%!important;height:100%!important}
 .tree-title-text{position:absolute;inset:auto 0 12px;z-index:2;text-align:center;color:#fff2df;font:italic 1.5rem Georgia,serif;pointer-events:none}
+
+.album-controls{margin:22px auto 0;padding:16px;text-align:center;border-top:1px solid var(--line)}
+.album-controls p,.album-controls small{display:block;margin:8px;color:var(--muted);font-size:14px}
+
+.tree-cursor.on-photo{border-color:#ffcf75;box-shadow:0 0 8px #ffc76d}

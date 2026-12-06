@@ -1,6 +1,6 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
-import ChristmasTree from './components/ChristmasTree'
+import LocalAlbum from './components/LocalAlbum'
 import './style.css'
 
-createRoot(document.getElementById('root')).render(<ChristmasTree />)
+createRoot(document.getElementById('root')).render(<LocalAlbum />)

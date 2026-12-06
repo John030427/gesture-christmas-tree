@@ -152,6 +152,13 @@ export function createChristmasTree(container, { photos = [], cardCount = 16 } =
     const t = (i + 0.5) / n, y = H0 + 0.25 + t * (H1 - H0 - 0.55), a = t * 3.3 * TAU + 0.6, r = radiusAt(y) + 0.06
     const cloud = new THREE.Vector3(...cloudPoint(0.9, 2.2)); cloud.y = THREE.MathUtils.clamp(cloud.y, -1.0, 1.45)
     m.userData = { index: photo ? i % photos.length : -1, tree: new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r), cloud, hover: 0, seed: Math.random() }
+    const border = new THREE.Mesh(new THREE.PlaneGeometry(0.318, 0.398),
+      new THREE.MeshBasicMaterial({ color: 0xffcf75, side: THREE.DoubleSide }))
+    border.position.z = -0.002
+    border.visible = false
+    m.add(border)
+    m.userData.border = border
+    m.userData.fallTime = 0
     root.add(m); cards.push(m)
   }
 
@@ -176,7 +183,7 @@ export function createChristmasTree(container, { photos = [], cardCount = 16 } =
     const t = (now - t0) / 1000
     blend += (target - blend) * (calm ? 1 : 1 - Math.exp(-dt * 1.8))
     uniforms.uBlend.value = blend; uniforms.uTime.value = t
-    if (!dragging) { yaw += (spin + (calm ? 0 : 0.18 + 0.12 * blend)) * dt; spin *= Math.exp(-dt * 1.5) }
+    if (!dragging && !hover) { yaw += (spin + (calm ? 0 : 0.18 + 0.12 * blend)) * dt; spin *= Math.exp(-dt * 1.5) }
     root.rotation.y = yaw
     ring.rotation.y = -t * 0.35
     star.material.opacity = Math.max(0, blend * 1.4 - 0.4); star.material.rotation = Math.sin(t * 0.8) * 0.2
@@ -187,10 +194,14 @@ export function createChristmasTree(container, { photos = [], cardCount = 16 } =
 
     cards.forEach(m => {
       const u = m.userData, k0 = THREE.MathUtils.clamp(blend * 1.6 - u.seed * 0.6, 0, 1), k = k0 * k0 * (3 - 2 * k0)
+      const highlighted = hover === m && !target
+      u.border.visible = highlighted
+      if (!highlighted) u.fallTime += dt
+      const fallTime = u.fallTime
       tmp.copy(u.cloud); if (!calm) {
-        const cycle = (u.seed + t * (0.034 + u.seed * 0.015)) % 1
+        const cycle = (u.seed + fallTime * (0.034 + u.seed * 0.015)) % 1
         tmp.y = 1.65 - cycle * 3.25
-        tmp.x += Math.sin(t * 0.68 + u.seed * 9) * 0.17
+        tmp.x += Math.sin(fallTime * 0.68 + u.seed * 9) * 0.17
         m.material.opacity = Math.min(1, cycle * 12, (1 - cycle) * 12) * (1 - k)
       } else m.material.opacity = 1 - k
       m.visible = m.material.opacity > 0.012
@@ -199,7 +210,7 @@ export function createChristmasTree(container, { photos = [], cardCount = 16 } =
       u.hover += ((hover === m ? 1 : 0) - u.hover) * 0.2
       m.scale.setScalar((1.35 - 0.85 * k) * (1 + u.hover * 0.25))
       m.lookAt(camera.position)
-      m.rotateZ(calm ? 0 : Math.sin(t * 0.75 + u.seed * 13) * 0.13)
+      m.rotateZ(calm ? 0 : Math.sin(fallTime * 0.75 + u.seed * 13) * 0.13)
     })
     renderer.render(scene, camera)
     raf = requestAnimationFrame(loop)
@@ -215,10 +226,10 @@ export function createChristmasTree(container, { photos = [], cardCount = 16 } =
   }
 
   return {
-    setGather(v) { target = v ? 1 : 0 },
+    setGather(v) { target = v ? 1 : 0; if (v) hover = null },
     rotateBy(dx) { yaw += dx },
     setDragging(v) { dragging = v },
-    fling(v) { spin = THREE.MathUtils.clamp(v, -3, 3) },
+    fling(v) { hover = null; spin = THREE.MathUtils.clamp(v, -3, 3) },
     // 归一化坐标（0~1）下的照片；返回合照序号，-1 表示占位卡，null 表示没点中
     hoverAt(nx, ny) { hover = nx == null ? null : pick(nx, ny); return hover ? hover.userData.index : null },
     pickAt(nx, ny) { const m = pick(nx, ny); return m ? m.userData.index : null },
