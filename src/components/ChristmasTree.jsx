@@ -54,7 +54,7 @@ export default function ChristmasTree({ onDone, photos = samplePhotos }) {
       if (frame.gesture === 'point' && idx >= 0 && idx != null) aimed = { idx, time: now }
       if (frame.pinchStart) {
         const selected = aimed && now - aimed.time <= 300 ? aimed.idx : idx
-        if (!gathered && selected != null && selected >= 0) setOpened(selected)
+        if (selected != null && selected >= 0) setOpened(selected)
       }
     })
   }, [hands.status, opened, gathered, photos])
@@ -81,17 +81,17 @@ export default function ChristmasTree({ onDone, photos = samplePhotos }) {
     <div className="roomstage tree-stage" ref={stage} data-shape={gathered ? 'tree' : 'scattered'}
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
       onPointerLeave={e => { if (e.pointerType === 'mouse' && hands.status !== 'on') api.current?.hoverAt(null) }}
-      role="img" aria-label="由发光粒子组成的圣诞树，粉青白的彩带螺旋绕上去，树顶有星星，张开手掌后合照在雪中飘落">
+      role="img" aria-label="由发光粒子组成的圣诞树，粉青白的彩带螺旋绕上去，树顶有星星，张开手掌后铃铛、彩球、星星和拐杖糖在雪中飘落">
       {mode === 'loading' && <p className="boxmsg">圣诞树正在亮起来…</p>}
       {mode === 'error' && <p className="boxmsg">请开启浏览器硬件加速，或使用支持 WebGL 2 的浏览器。</p>}
       <p className="tree-title-text" aria-hidden="true">Merry Christmas</p>
       <i className="tree-cursor" ref={cursor} hidden />
       <video ref={video} className={'camview' + (hands.status === 'on' ? ' on' : '')} playsInline muted aria-hidden="true" />
     </div>
-    <HandGuide hands={hands} pose={pose} instruction="张开手掌看照片飘落，握拳让粒子聚成圣诞树。" />
-    <p className="hint">伸食指移动光标，左右快划旋转。照片飘落时，指向照片，金边亮起后捏合看大图，再捏一次关闭。</p>
+    <HandGuide hands={hands} pose={pose} instruction="张掌让圣诞挂饰飘落，握拳把它们挂回树上。" />
+    <p className="hint">伸食指移动光标，左右快划旋转。指向任意挂饰，光标亮起后捏合看照片，再捏一次关闭。也可以直接点击挂饰。</p>
     <div className="room-ctrl"><button className="btn" type="button" disabled={mode !== 'ready'} onClick={() => setGathered(v => !v)}>
-      {gathered ? '散开照片' : '聚成圣诞树'}
+      {gathered ? '散开挂饰' : '聚成圣诞树'}
     </button></div>
     {photo && <dialog className="tree-dialog" ref={dialog} aria-label="合照大图" onClose={() => setOpened(null)}
         onClick={e => { if (e.target === e.currentTarget) dialog.current.close() }}>
