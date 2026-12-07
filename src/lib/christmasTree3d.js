@@ -86,7 +86,7 @@ function crystal(tint) {
         float shine = exp(-45. * pow(r.x + .43, 2.) - 6. * pow(r.y - .51, 2.)) * max(r.z, 0.);
         float strip = smoothstep(.93, .99, dot(r, normalize(vec3(.85,.18,.45))));
         gl_FragColor = vec4(mix(tint, vec3(1.), shine + .25 * strip),
-          clamp(.055 + .85 * edge + .48 * shine + .24 * strip, 0., .92));
+          clamp(.14 + .83 * edge + .58 * shine + .30 * strip, 0., .92));
         #include <colorspace_fragment>
       }`
   })
@@ -102,19 +102,23 @@ function photoInserts(photos) {
     const ctx = canvas.getContext('2d')
     const texture = new THREE.CanvasTexture(canvas)
     texture.colorSpace = THREE.SRGBColorSpace
-    const material = new THREE.MeshBasicMaterial({ map: texture, toneMapped: false })
-    material.visible = false
     const image = new Image()
     image.onload = () => {
       const side = Math.min(image.naturalWidth, image.naturalHeight)
       ctx.drawImage(image, (image.naturalWidth - side) / 2, (image.naturalHeight - side) / 2,
         side, side, 0, 0, 256, 256)
+      // Fade the edges of the small print into the surrounding glass.
+      const fade = ctx.createRadialGradient(128, 128, 40, 128, 128, 150)
+      fade.addColorStop(0, '#fff')
+      fade.addColorStop(1, 'transparent')
+      ctx.globalCompositeOperation = 'destination-in'
+      ctx.fillStyle = fade
+      ctx.fillRect(0, 0, 256, 256)
       texture.needsUpdate = true
-      material.visible = true
     }
     image.src = url
-    cache.set(url, material)
-    return material
+    cache.set(url, texture)
+    return texture
   })
 }
 
@@ -285,7 +289,13 @@ export function createChristmasTree(container, { photos = [], cardCount = 12 } =
     m.userData.fallTime = 0
     if (inserts.length) {
       const kind = i % designs.length
-      const insert = new THREE.Mesh(windows[kind], inserts[m.userData.index])
+      const print = new THREE.MeshBasicMaterial({
+        map: inserts[m.userData.index], transparent: true, opacity: 0.13, depthWrite: false, toneMapped: false,
+      })
+      const insert = new THREE.Mesh(windows[kind], print)
+      insert.scale.setScalar(0.8)
+      if (kind === 3) insert.position.set(0.005, -0.0076, 0)
+      m.userData.print = print
       insert.position.z = kind === 2 ? 0.01 : 0
       m.add(insert)
     }
@@ -339,6 +349,7 @@ export function createChristmasTree(container, { photos = [], cardCount = 12 } =
       }
       m.position.lerpVectors(tmp, u.tree, k)
       u.hover += ((highlighted ? 1 : 0) - u.hover) * 0.2
+      if (u.print) u.print.opacity = THREE.MathUtils.lerp(0.13, 0.48, u.hover)
       const scale = THREE.MathUtils.lerp(2.85 * edge, 1.12, k)
       m.visible = scale > 0.025
       m.scale.setScalar(scale * (1 + u.hover * 0.26))
