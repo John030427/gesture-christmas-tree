@@ -54,7 +54,7 @@ export default function ChristmasTree({ onDone, photos = samplePhotos }) {
       if (frame.gesture === 'point' && idx >= 0 && idx != null) aimed = { idx, time: now }
       if (frame.pinchStart) {
         const selected = aimed && now - aimed.time <= 300 ? aimed.idx : idx
-        if (!gathered && selected != null && selected >= 0) setOpened(selected)
+        if (selected != null && selected >= 0) setOpened(selected)
       }
     })
   }, [hands.status, opened, gathered, photos])
@@ -89,7 +89,7 @@ export default function ChristmasTree({ onDone, photos = samplePhotos }) {
       <video ref={video} className={'camview' + (hands.status === 'on' ? ' on' : '')} playsInline muted aria-hidden="true" />
     </div>
     <HandGuide hands={hands} pose={pose} instruction="张开手掌看照片飘落，握拳让粒子聚成圣诞树。" />
-    <p className="hint">伸食指移动光标，左右快划旋转。照片飘落时，指向照片，金边亮起后捏合看大图，再捏一次关闭。</p>
+    <p className="hint">伸食指移动光标，左右快划旋转。指向相片或树上的铃铛，亮起后捏合看原图，也可以直接点击，再捏一次关闭。</p>
     <div className="room-ctrl"><button className="btn" type="button" disabled={mode !== 'ready'} onClick={() => setGathered(v => !v)}>
       {gathered ? '散开照片' : '聚成圣诞树'}
     </button></div>

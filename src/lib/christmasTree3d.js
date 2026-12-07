@@ -143,7 +143,18 @@ export function createChristmasTree(container, { photos = [], cardCount = 16 } =
   star.position.set(0, H1 + 0.12, 0); star.scale.setScalar(0.55); root.add(star)
 
   // 合照卡片：散开时飘落，聚拢时淡出
-  const cards = []
+  const cards = [], pickables = []
+  scene.add(new THREE.HemisphereLight(0xfff2cf, 0x62455e, 1.8))
+  const keyLight = new THREE.DirectionalLight(0xffe4ac, 3)
+  keyLight.position.set(-2, 4, 3); scene.add(keyLight)
+  const profile = [[0.079,-0.055],[0.089,-0.05],[0.09,-0.042],[0.072,-0.031],
+    [0.059,0.005],[0.055,0.035],[0.046,0.052],[0.027,0.065],[0,0.068]]
+  const shell = new THREE.LatheGeometry(profile.map(([r,y]) => new THREE.Vector2(r,y)), 32)
+  const loopGeometry = new THREE.TorusGeometry(0.023, 0.005, 8, 24)
+  const beadGeometry = new THREE.SphereGeometry(0.023, 12, 10)
+  const hitGeometry = new THREE.SphereGeometry(0.105, 12, 8)
+  const invisible = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false })
+
   const n = photos.length ? Math.max(cardCount, photos.length) : cardCount
   for (let i = 0; i < n; i++) {
     const photo = photos.length ? photos[i % photos.length] : null
@@ -159,7 +170,16 @@ export function createChristmasTree(container, { photos = [], cardCount = 16 } =
     m.add(border)
     m.userData.border = border
     m.userData.fallTime = 0
-    root.add(m); cards.push(m)
+    const gold = new THREE.MeshPhongMaterial({ color: 0xeab253, specular: 0xfff7dd, shininess: 74, side: THREE.DoubleSide })
+    const bell = new THREE.Group()
+    const handle = new THREE.Mesh(loopGeometry, gold), clapper = new THREE.Mesh(beadGeometry, gold)
+    handle.position.y = 0.087; clapper.position.y = -0.061
+    bell.add(new THREE.Mesh(shell, gold), handle, clapper)
+    const hit = new THREE.Mesh(hitGeometry, invisible)
+    hit.userData.card = m
+    bell.add(hit)
+    root.add(m, bell); cards.push(m); pickables.push(m, hit)
+    Object.assign(m.userData, { bell, gold })
   }
 
   // 状态
@@ -205,8 +225,14 @@ export function createChristmasTree(container, { photos = [], cardCount = 16 } =
         m.material.opacity = Math.min(1, cycle * 12, (1 - cycle) * 12) * (1 - k)
       } else m.material.opacity = 1 - k
       m.visible = m.material.opacity > 0.012
-      if (!m.visible) return
       m.position.lerpVectors(tmp, u.tree, k)
+      const bellScale = THREE.MathUtils.smoothstep(k, 0.38, 0.94)
+      u.bell.visible = bellScale > 0.01
+      u.bell.position.copy(m.position)
+      u.bell.rotation.z = calm ? 0 : Math.sin(t * 1.3 + u.seed * 12) * 0.09
+      u.bell.scale.setScalar(bellScale * (hover === m ? 1.25 : 1))
+      u.gold.emissive.setHex(hover === m ? 0x845010 : 0x211304)
+      if (!m.visible) return
       u.hover += ((hover === m ? 1 : 0) - u.hover) * 0.2
       m.scale.setScalar((1.35 - 0.85 * k) * (1 + u.hover * 0.25))
       m.lookAt(camera.position)
@@ -219,10 +245,14 @@ export function createChristmasTree(container, { photos = [], cardCount = 16 } =
 
   const ray = new THREE.Raycaster(), ndc = new THREE.Vector2()
   function pick(nx, ny) {
-    if (target || blend > 0.7) return null
     ndc.set(nx * 2 - 1, -(ny * 2 - 1)); ray.setFromCamera(ndc, camera)
-    const hit = ray.intersectObjects(cards, false).find(hit => hit.object.visible && hit.object.material.opacity > 0.25)
-    return hit ? hit.object : null
+    for (const { object } of ray.intersectObjects(pickables, false)) {
+      const card = object.userData.card
+      if (card) {
+        if (card.userData.bell.visible && card.userData.bell.scale.x > 0.5) return card
+      } else if (object.visible && object.material.opacity > 0.25) return object
+    }
+    return null
   }
 
   return {
