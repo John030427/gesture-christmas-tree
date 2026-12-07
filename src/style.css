@@ -26,3 +26,5 @@
 .album-controls p,.album-controls small{display:block;margin:8px;color:var(--muted);font-size:14px}
 
 .tree-cursor.on-photo{border-color:#ffcf75;box-shadow:0 0 8px #ffc76d}
+
+.tree-stage{background:radial-gradient(ellipse at 48% 54%,#1b3540 0%,#10232f 38%,#090f1a 78%)}

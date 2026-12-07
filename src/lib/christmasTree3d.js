@@ -83,10 +83,10 @@ function crystal(tint) {
         vec3 n = normalize(normalEye), v = normalize(eye);
         float edge = pow(1. - abs(dot(n, v)), 2.1);
         vec3 r = reflect(-v, n);
-        float shine = smoothstep(.88, .995, dot(r, normalize(vec3(-.45,.65,.6))));
+        float shine = exp(-45. * pow(r.x + .43, 2.) - 6. * pow(r.y - .51, 2.)) * max(r.z, 0.);
         float strip = smoothstep(.93, .99, dot(r, normalize(vec3(.85,.18,.45))));
         gl_FragColor = vec4(mix(tint, vec3(1.), shine + .25 * strip),
-          clamp(.09 + .74 * edge + .56 * shine + .24 * strip, 0., .92));
+          clamp(.055 + .85 * edge + .48 * shine + .24 * strip, 0., .92));
         #include <colorspace_fragment>
       }`
   })
@@ -118,32 +118,51 @@ function photoInserts(photos) {
   })
 }
 
+function starOutline() {
+  const shape = new THREE.Shape()
+  for (let i = 0; i < 10; i++) {
+    const angle = Math.PI / 2 + i * Math.PI / 5, radius = i % 2 ? 0.044 : 0.102
+    shape[i ? 'lineTo' : 'moveTo'](radius * Math.cos(angle), radius * Math.sin(angle))
+  }
+  shape.closePath()
+  return shape
+}
+
+// Project the photo into the ornament silhouette at its original aspect ratio.
+function photoWindow(shape) {
+  const geometry = new THREE.ShapeGeometry(shape, 32)
+  geometry.computeBoundingBox()
+  const { min, max } = geometry.boundingBox
+  const size = Math.max(max.x - min.x, max.y - min.y)
+  const pos = geometry.attributes.position, uv = geometry.attributes.uv
+  for (let i = 0; i < pos.count; i++) {
+    uv.setXY(i, 0.5 + (pos.getX(i) - (min.x + max.x)/2) / size,
+      0.5 + (pos.getY(i) - (min.y + max.y)/2) / size)
+  }
+  return geometry
+}
+
 function ornamentDesigns() {
   const enamel = color => new THREE.MeshPhongMaterial({ color, shininess: 85, specular: 0xfff2df, side: THREE.DoubleSide })
-  const gold = enamel(0xe7aa43), ruby = crystal(0xf5a1b2), ivory = crystal(0xe1f4ff)
+  const gold = enamel(0xb99c75), ruby = crystal(0xf5a1b2), ivory = crystal(0xe1f4ff)
   const group = (...parts) => { const g = new THREE.Group(); g.add(...parts); return g }
   function part(geometry, material, y = 0) {
     const mesh = new THREE.Mesh(geometry, material)
     mesh.position.y = y
     return mesh
   }
-  const loop = new THREE.TorusGeometry(0.022, 0.004, 8, 24)
+  const loop = new THREE.TorusGeometry(0.018, 0.0025, 8, 24)
   const rim = [[0.079,-0.055],[0.089,-0.05],[0.09,-0.042],[0.072,-0.031],
     [0.059,0.005],[0.055,0.035],[0.046,0.052],[0.027,0.065],[0,0.068]]
   const bell = group(part(new THREE.LatheGeometry(rim.map(([r,y]) => new THREE.Vector2(r,y)), 32), crystal(0xffe1ad)),
-    part(loop, gold, 0.087), part(new THREE.SphereGeometry(0.023,12,10), gold,-0.061))
+    part(loop, gold, 0.087), part(new THREE.SphereGeometry(0.015,16,12), gold,-0.061))
   const stripe = part(new THREE.TorusGeometry(0.08,0.004,8,32), gold)
   stripe.rotation.x = Math.PI / 2
   stripe.position.y = -0.056
   stripe.scale.setScalar(0.74)
   const ball = group(part(new THREE.SphereGeometry(0.081,24,16), ruby), stripe,
     part(new THREE.CylinderGeometry(0.024,0.03,0.022,12), gold,0.083), part(loop,gold,0.108))
-  const outline = new THREE.Shape()
-  for (let i = 0; i < 10; i++) {
-    const a = Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? 0.044 : 0.102
-    outline[i ? 'lineTo' : 'moveTo'](r * Math.cos(a), r * Math.sin(a))
-  }
-  outline.closePath()
+  const outline = starOutline()
   const star = group(part(new THREE.ExtrudeGeometry(outline, { depth: 0.019, bevelThickness: 0.006,
     bevelSize: 0.005, bevelSegments: 2 }), crystal(0xffe3b0)), part(loop,gold,0.116))
   const curve = new THREE.CurvePath()
@@ -159,16 +178,27 @@ function ornamentDesigns() {
   const locket = part(new THREE.SphereGeometry(0.054, 24, 16), crystal(0xffe4d8))
   locket.scale.z = 0.46
   locket.position.set(0.025, -0.038, 0)
-  cane.add(locket)
+  locket.scale.set(0.72, 1.1, 0.36)
+  const chain = part(new THREE.TorusGeometry(0.009,0.002,6,16), gold,0.027)
+  chain.position.x = 0.025
+  cane.add(locket, chain)
   return [bell, ball, star, cane]
 }
 
-export function createChristmasTree(container, { photos = [], cardCount = 16 } = {}) {
+export function createChristmasTree(container, { photos = [], cardCount = 12 } = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: true })
   renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1))
-  renderer.setClearColor(0x05060d)
+  renderer.setClearColor(0x090f1a)
   container.appendChild(renderer.domElement)
   const scene = new THREE.Scene()
+  const backdrop = document.createElement('canvas')
+  backdrop.width = backdrop.height = 256
+  const bg = backdrop.getContext('2d')
+  const light = bg.createRadialGradient(122,138,0,122,138,172)
+  light.addColorStop(0, '#1b3540'); light.addColorStop(0.48, '#10232f'); light.addColorStop(1, '#090f1a')
+  bg.fillStyle = light; bg.fillRect(0,0,256,256)
+  scene.background = new THREE.CanvasTexture(backdrop)
+  scene.background.colorSpace = THREE.SRGBColorSpace
   const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 50)
   const root = new THREE.Group(); scene.add(root)
   const uniforms = { uBlend: { value: 0 }, uTime: { value: 0 }, uScale: { value: 300 }, uOpacity: { value: 1 } }
@@ -204,7 +234,7 @@ export function createChristmasTree(container, { photos = [], cardCount = 16 } =
   const ring = new THREE.Points(ringGeo, staticMat); scene.add(ring)
 
   // 雪：一直往下飘
-  const snowN = small ? 1100 : 1700, sp = new Float32Array(snowN * 3), sc = new Float32Array(snowN * 3).fill(0.9), ss = new Float32Array(snowN), ssd = new Float32Array(snowN), sv = new Float32Array(snowN)
+  const snowN = small ? 420 : 720, sp = new Float32Array(snowN * 3), sc = new Float32Array(snowN * 3).fill(0.9), ss = new Float32Array(snowN), ssd = new Float32Array(snowN), sv = new Float32Array(snowN)
   for (let i = 0; i < snowN; i++) { sp.set([rnd(-3.5, 3.5), rnd(-2, 2.6), rnd(-3, 2)], i * 3); ss[i] = rnd(0.012, 0.03); ssd[i] = Math.random(); sv[i] = rnd(0.002, 0.006) }
   const snowGeo = new THREE.BufferGeometry()
   snowGeo.setAttribute('position', new THREE.BufferAttribute(sp, 3)); snowGeo.setAttribute('color', new THREE.BufferAttribute(sc, 3))
@@ -229,11 +259,18 @@ export function createChristmasTree(container, { photos = [], cardCount = 16 } =
   keyLight.position.set(-2, 4, 3); scene.add(keyLight)
   const designs = ornamentDesigns()
   const inserts = photoInserts(photos)
-  const disc = new THREE.CircleGeometry(1, 48)
-  const bezel = new THREE.TorusGeometry(1, 0.026, 8, 48)
-  const champagne = new THREE.MeshPhongMaterial({ color: 0xe6c99d, shininess: 80 })
-  // Photo window center, depth and radius for each glass silhouette.
-  const windows = [[0,-0.013,0,0.052],[0,0,0,0.068],[0,0,0.009,0.044],[0.025,-0.038,0,0.047]]
+  const bellWindow = new THREE.Shape()
+  bellWindow.moveTo(-.073,-.04)
+  bellWindow.bezierCurveTo(-.033,.006,-.061,.051,0,.055)
+  bellWindow.bezierCurveTo(.061,.051,.033,.006,.073,-.04)
+  bellWindow.quadraticCurveTo(0,-.049,-.073,-.04)
+  const oval = (x,y,rx,ry) => {
+    const shape = new THREE.Shape()
+    shape.absellipse(x,y,rx,ry,0,Math.PI*2,false,0)
+    return photoWindow(shape)
+  }
+  const windows = [photoWindow(bellWindow), oval(0,0,.071,.071),
+    photoWindow(starOutline()).scale(.87,.87,1), oval(.025,-.038,.032,.051)]
   const hitGeometry = new THREE.SphereGeometry(0.115,12,8)
   const invisible = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false })
 
@@ -241,18 +278,16 @@ export function createChristmasTree(container, { photos = [], cardCount = 16 } =
   for (let i = 0; i < n; i++) {
     const m = designs[i % designs.length].clone()
     const t = (i + 0.5) / n, y = H0 + 0.25 + t * (H1 - H0 - 0.55), a = t * 3.3 * TAU + 0.6, r = radiusAt(y) + 0.06
-    const cloud = new THREE.Vector3(...cloudPoint(0.9, 2.2)); cloud.y = THREE.MathUtils.clamp(cloud.y, -1.0, 1.45)
-    m.userData = { index: photos.length ? i % photos.length : -1, tree: new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r), cloud, hover: 0, seed: Math.random() }
+    const angle = i * TAU / n
+    const cloud = new THREE.Vector3(1.45 * Math.cos(angle), 1.45 - 2.9 * ((i * 0.618034) % 1),
+      1.05 * Math.sin(angle))
+    m.userData = { index: photos.length ? i % photos.length : -1, tree: new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r), cloud, hover: 0, seed: (i * 0.618034 + 0.11) % 1 }
     m.userData.fallTime = 0
     if (inserts.length) {
-      const [x,y,z,radius] = windows[i % designs.length]
-      const insert = new THREE.Mesh(disc, inserts[m.userData.index])
-      const frame = new THREE.Mesh(bezel, champagne)
-      for (const piece of [insert, frame]) {
-        piece.position.set(x, y, z)
-        piece.scale.setScalar(radius)
-        m.add(piece)
-      }
+      const kind = i % designs.length
+      const insert = new THREE.Mesh(windows[kind], inserts[m.userData.index])
+      insert.position.z = kind === 2 ? 0.01 : 0
+      m.add(insert)
     }
     const hit = new THREE.Mesh(hitGeometry, invisible)
     m.add(hit)
@@ -341,7 +376,7 @@ export function createChristmasTree(container, { photos = [], cardCount = 16 } =
       })
       geometries.forEach(g => g.dispose())
       materials.forEach(m => { m.map?.dispose(); m.dispose() })
-      renderer.dispose(); renderer.domElement.remove()
+      scene.background.dispose(); renderer.dispose(); renderer.domElement.remove()
     },
   }
 }
