@@ -63,24 +63,43 @@ function makeMorphPoints(list, uniforms) {
   return new THREE.Points(g, new THREE.ShaderMaterial({ vertexShader: VS, fragmentShader: FS, uniforms, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }))
 }
 
-function cardTexture(url, onLoad) {
-  // 白边拍立得：先画一张白卡，照片加载好后裁成 3:4 画上去
-  const c = document.createElement('canvas'); c.width = 300; c.height = 380
-  const g = c.getContext('2d')
-  g.fillStyle = '#fff6e6'; g.fillRect(0, 0, 300, 380)
-  g.fillStyle = '#d9cbb3'; g.fillRect(16, 16, 268, 300)
-  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace
-  if (url) {
-    const im = new Image()
-    im.onload = () => {
-      const want = 268 / 300, a = im.width / im.height
-      let sw = im.width, sh = im.height, sx = 0, sy = 0
-      if (a > want) { sw = im.height * want; sx = (im.width - sw) / 2 } else { sh = im.width / want; sy = (im.height - sh) / 2 }
-      g.drawImage(im, sx, sy, sw, sh, 16, 16, 268, 300); tex.needsUpdate = true; onLoad?.()
-    }
-    im.src = url
+function ornamentDesigns() {
+  const enamel = color => new THREE.MeshPhongMaterial({ color, shininess: 85, specular: 0xfff2df, side: THREE.DoubleSide })
+  const gold = enamel(0xe7aa43), ruby = enamel(0xce2645), ivory = enamel(0xfff2db)
+  const group = (...parts) => { const g = new THREE.Group(); g.add(...parts); return g }
+  function part(geometry, material, y = 0) {
+    const mesh = new THREE.Mesh(geometry, material)
+    mesh.position.y = y
+    return mesh
   }
-  return tex
+  const loop = new THREE.TorusGeometry(0.022, 0.004, 8, 24)
+  const rim = [[0.079,-0.055],[0.089,-0.05],[0.09,-0.042],[0.072,-0.031],
+    [0.059,0.005],[0.055,0.035],[0.046,0.052],[0.027,0.065],[0,0.068]]
+  const bell = group(part(new THREE.LatheGeometry(rim.map(([r,y]) => new THREE.Vector2(r,y)), 32), gold),
+    part(loop, gold, 0.087), part(new THREE.SphereGeometry(0.023,12,10), gold,-0.061))
+  const stripe = part(new THREE.TorusGeometry(0.08,0.004,8,32), gold)
+  stripe.rotation.x = Math.PI / 2
+  const ball = group(part(new THREE.SphereGeometry(0.081,24,16), ruby), stripe,
+    part(new THREE.CylinderGeometry(0.024,0.03,0.022,12), gold,0.083), part(loop,gold,0.108))
+  const outline = new THREE.Shape()
+  for (let i = 0; i < 10; i++) {
+    const a = Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? 0.044 : 0.102
+    outline[i ? 'lineTo' : 'moveTo'](r * Math.cos(a), r * Math.sin(a))
+  }
+  outline.closePath()
+  const star = group(part(new THREE.ExtrudeGeometry(outline, { depth: 0.019, bevelThickness: 0.006,
+    bevelSize: 0.005, bevelSegments: 2 }), enamel(0xffce78)), part(loop,gold,0.116))
+  const curve = new THREE.CurvePath()
+  curve.add(new THREE.LineCurve3(new THREE.Vector3(-0.035,-0.11,0),new THREE.Vector3(-0.035,0.055,0)))
+  const hook = Array.from({ length: 13 }, (_, i) => {
+    const a = Math.PI * (1 - i / 12)
+    return new THREE.Vector3(0.007 + 0.042 * Math.cos(a), 0.055 + 0.042 * Math.sin(a), 0)
+  })
+  curve.add(new THREE.CatmullRomCurve3(hook))
+  const tube = new THREE.TubeGeometry(curve,64,0.016,12,false)
+  for (let i = 0; i < 16; i++) tube.addGroup(i * 288,288,i % 2)
+  const cane = group(part(tube,[ivory,ruby]))
+  return [bell, ball, star, cane]
 }
 
 export function createChristmasTree(container, { photos = [], cardCount = 16 } = {}) {
@@ -147,39 +166,21 @@ export function createChristmasTree(container, { photos = [], cardCount = 16 } =
   scene.add(new THREE.HemisphereLight(0xfff2cf, 0x62455e, 1.8))
   const keyLight = new THREE.DirectionalLight(0xffe4ac, 3)
   keyLight.position.set(-2, 4, 3); scene.add(keyLight)
-  const profile = [[0.079,-0.055],[0.089,-0.05],[0.09,-0.042],[0.072,-0.031],
-    [0.059,0.005],[0.055,0.035],[0.046,0.052],[0.027,0.065],[0,0.068]]
-  const shell = new THREE.LatheGeometry(profile.map(([r,y]) => new THREE.Vector2(r,y)), 32)
-  const loopGeometry = new THREE.TorusGeometry(0.023, 0.005, 8, 24)
-  const beadGeometry = new THREE.SphereGeometry(0.023, 12, 10)
-  const hitGeometry = new THREE.SphereGeometry(0.105, 12, 8)
+  const designs = ornamentDesigns()
+  const hitGeometry = new THREE.SphereGeometry(0.115,12,8)
   const invisible = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false })
 
   const n = photos.length ? Math.max(cardCount, photos.length) : cardCount
   for (let i = 0; i < n; i++) {
-    const photo = photos.length ? photos[i % photos.length] : null
-    const tex = cardTexture(photo ? photo.url : null)
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.38), new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide }))
+    const m = designs[i % designs.length].clone()
     const t = (i + 0.5) / n, y = H0 + 0.25 + t * (H1 - H0 - 0.55), a = t * 3.3 * TAU + 0.6, r = radiusAt(y) + 0.06
     const cloud = new THREE.Vector3(...cloudPoint(0.9, 2.2)); cloud.y = THREE.MathUtils.clamp(cloud.y, -1.0, 1.45)
-    m.userData = { index: photo ? i % photos.length : -1, tree: new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r), cloud, hover: 0, seed: Math.random() }
-    const border = new THREE.Mesh(new THREE.PlaneGeometry(0.318, 0.398),
-      new THREE.MeshBasicMaterial({ color: 0xffcf75, side: THREE.DoubleSide }))
-    border.position.z = -0.002
-    border.visible = false
-    m.add(border)
-    m.userData.border = border
+    m.userData = { index: photos.length ? i % photos.length : -1, tree: new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r), cloud, hover: 0, seed: Math.random() }
     m.userData.fallTime = 0
-    const gold = new THREE.MeshPhongMaterial({ color: 0xeab253, specular: 0xfff7dd, shininess: 74, side: THREE.DoubleSide })
-    const bell = new THREE.Group()
-    const handle = new THREE.Mesh(loopGeometry, gold), clapper = new THREE.Mesh(beadGeometry, gold)
-    handle.position.y = 0.087; clapper.position.y = -0.061
-    bell.add(new THREE.Mesh(shell, gold), handle, clapper)
     const hit = new THREE.Mesh(hitGeometry, invisible)
-    hit.userData.card = m
-    bell.add(hit)
-    root.add(m, bell); cards.push(m); pickables.push(m, hit)
-    Object.assign(m.userData, { bell, gold })
+    m.add(hit)
+    root.add(m); cards.push(m); pickables.push(hit)
+
   }
 
   // 状态
@@ -214,29 +215,23 @@ export function createChristmasTree(container, { photos = [], cardCount = 16 } =
 
     cards.forEach(m => {
       const u = m.userData, k0 = THREE.MathUtils.clamp(blend * 1.6 - u.seed * 0.6, 0, 1), k = k0 * k0 * (3 - 2 * k0)
-      const highlighted = hover === m && !target
-      u.border.visible = highlighted
+      const highlighted = hover === m
+      let edge = 1
       if (!highlighted) u.fallTime += dt
       const fallTime = u.fallTime
       tmp.copy(u.cloud); if (!calm) {
         const cycle = (u.seed + fallTime * (0.034 + u.seed * 0.015)) % 1
         tmp.y = 1.65 - cycle * 3.25
         tmp.x += Math.sin(fallTime * 0.68 + u.seed * 9) * 0.17
-        m.material.opacity = Math.min(1, cycle * 12, (1 - cycle) * 12) * (1 - k)
-      } else m.material.opacity = 1 - k
-      m.visible = m.material.opacity > 0.012
+        edge = Math.min(1, cycle * 12, (1 - cycle) * 12)
+      }
       m.position.lerpVectors(tmp, u.tree, k)
-      const bellScale = THREE.MathUtils.smoothstep(k, 0.38, 0.94)
-      u.bell.visible = bellScale > 0.01
-      u.bell.position.copy(m.position)
-      u.bell.rotation.z = calm ? 0 : Math.sin(t * 1.3 + u.seed * 12) * 0.09
-      u.bell.scale.setScalar(bellScale * (hover === m ? 1.25 : 1))
-      u.gold.emissive.setHex(hover === m ? 0x845010 : 0x211304)
-      if (!m.visible) return
-      u.hover += ((hover === m ? 1 : 0) - u.hover) * 0.2
-      m.scale.setScalar((1.35 - 0.85 * k) * (1 + u.hover * 0.25))
+      u.hover += ((highlighted ? 1 : 0) - u.hover) * 0.2
+      const scale = THREE.MathUtils.lerp(2.25 * edge, 1, k)
+      m.visible = scale > 0.025
+      m.scale.setScalar(scale * (1 + u.hover * 0.26))
       m.lookAt(camera.position)
-      m.rotateZ(calm ? 0 : Math.sin(fallTime * 0.75 + u.seed * 13) * 0.13)
+      m.rotateZ(calm ? 0 : Math.sin(fallTime * 1.2 + u.seed * 12) * 0.16)
     })
     renderer.render(scene, camera)
     raf = requestAnimationFrame(loop)
@@ -247,10 +242,7 @@ export function createChristmasTree(container, { photos = [], cardCount = 16 } =
   function pick(nx, ny) {
     ndc.set(nx * 2 - 1, -(ny * 2 - 1)); ray.setFromCamera(ndc, camera)
     for (const { object } of ray.intersectObjects(pickables, false)) {
-      const card = object.userData.card
-      if (card) {
-        if (card.userData.bell.visible && card.userData.bell.scale.x > 0.5) return card
-      } else if (object.visible && object.material.opacity > 0.25) return object
+      if (object.parent.visible && object.parent.scale.x > 0.24) return object.parent
     }
     return null
   }
@@ -265,7 +257,13 @@ export function createChristmasTree(container, { photos = [], cardCount = 16 } =
     pickAt(nx, ny) { const m = pick(nx, ny); return m ? m.userData.index : null },
     dispose() {
       cancelAnimationFrame(raf); ro.disconnect(); io.disconnect()
-      scene.traverse(o => { o.geometry?.dispose(); const m = o.material; if (m) { m.map?.dispose(); m.dispose() } })
+      const geometries = new Set(), materials = new Set()
+      scene.traverse(o => {
+        if (o.geometry) geometries.add(o.geometry)
+        if (o.material) for (const material of [].concat(o.material)) materials.add(material)
+      })
+      geometries.forEach(g => g.dispose())
+      materials.forEach(m => { m.map?.dispose(); m.dispose() })
       renderer.dispose(); renderer.domElement.remove()
     },
   }
