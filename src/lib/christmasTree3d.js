@@ -63,9 +63,64 @@ function makeMorphPoints(list, uniforms) {
   return new THREE.Points(g, new THREE.ShaderMaterial({ vertexShader: VS, fragmentShader: FS, uniforms, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }))
 }
 
+// Thin glass: clear through the center, colored reflections at grazing angles.
+function crystal(tint) {
+  return new THREE.ShaderMaterial({
+    uniforms: { tint: { value: new THREE.Color(tint) } },
+    transparent: true, depthWrite: false,
+    vertexShader: `
+      varying vec3 eye, normalEye;
+      void main() {
+        vec4 mv = modelViewMatrix * vec4(position, 1.);
+        eye = -mv.xyz;
+        normalEye = normalMatrix * normal;
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `
+      uniform vec3 tint;
+      varying vec3 eye, normalEye;
+      void main() {
+        vec3 n = normalize(normalEye), v = normalize(eye);
+        float edge = pow(1. - abs(dot(n, v)), 2.1);
+        vec3 r = reflect(-v, n);
+        float shine = smoothstep(.88, .995, dot(r, normalize(vec3(-.45,.65,.6))));
+        float strip = smoothstep(.93, .99, dot(r, normalize(vec3(.85,.18,.45))));
+        gl_FragColor = vec4(mix(tint, vec3(1.), shine + .25 * strip),
+          clamp(.09 + .74 * edge + .56 * shine + .24 * strip, 0., .92));
+        #include <colorspace_fragment>
+      }`
+  })
+}
+
+// A square, center-cropped thumbnail; the full resolution photo stays in the album.
+function photoInserts(photos) {
+  const cache = new Map()
+  return photos.map(({ url }) => {
+    if (cache.has(url)) return cache.get(url)
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 256
+    const ctx = canvas.getContext('2d')
+    const texture = new THREE.CanvasTexture(canvas)
+    texture.colorSpace = THREE.SRGBColorSpace
+    const material = new THREE.MeshBasicMaterial({ map: texture, toneMapped: false })
+    material.visible = false
+    const image = new Image()
+    image.onload = () => {
+      const side = Math.min(image.naturalWidth, image.naturalHeight)
+      ctx.drawImage(image, (image.naturalWidth - side) / 2, (image.naturalHeight - side) / 2,
+        side, side, 0, 0, 256, 256)
+      texture.needsUpdate = true
+      material.visible = true
+    }
+    image.src = url
+    cache.set(url, material)
+    return material
+  })
+}
+
 function ornamentDesigns() {
   const enamel = color => new THREE.MeshPhongMaterial({ color, shininess: 85, specular: 0xfff2df, side: THREE.DoubleSide })
-  const gold = enamel(0xe7aa43), ruby = enamel(0xce2645), ivory = enamel(0xfff2db)
+  const gold = enamel(0xe7aa43), ruby = crystal(0xf5a1b2), ivory = crystal(0xe1f4ff)
   const group = (...parts) => { const g = new THREE.Group(); g.add(...parts); return g }
   function part(geometry, material, y = 0) {
     const mesh = new THREE.Mesh(geometry, material)
@@ -75,10 +130,12 @@ function ornamentDesigns() {
   const loop = new THREE.TorusGeometry(0.022, 0.004, 8, 24)
   const rim = [[0.079,-0.055],[0.089,-0.05],[0.09,-0.042],[0.072,-0.031],
     [0.059,0.005],[0.055,0.035],[0.046,0.052],[0.027,0.065],[0,0.068]]
-  const bell = group(part(new THREE.LatheGeometry(rim.map(([r,y]) => new THREE.Vector2(r,y)), 32), gold),
+  const bell = group(part(new THREE.LatheGeometry(rim.map(([r,y]) => new THREE.Vector2(r,y)), 32), crystal(0xffe1ad)),
     part(loop, gold, 0.087), part(new THREE.SphereGeometry(0.023,12,10), gold,-0.061))
   const stripe = part(new THREE.TorusGeometry(0.08,0.004,8,32), gold)
   stripe.rotation.x = Math.PI / 2
+  stripe.position.y = -0.056
+  stripe.scale.setScalar(0.74)
   const ball = group(part(new THREE.SphereGeometry(0.081,24,16), ruby), stripe,
     part(new THREE.CylinderGeometry(0.024,0.03,0.022,12), gold,0.083), part(loop,gold,0.108))
   const outline = new THREE.Shape()
@@ -88,7 +145,7 @@ function ornamentDesigns() {
   }
   outline.closePath()
   const star = group(part(new THREE.ExtrudeGeometry(outline, { depth: 0.019, bevelThickness: 0.006,
-    bevelSize: 0.005, bevelSegments: 2 }), enamel(0xffce78)), part(loop,gold,0.116))
+    bevelSize: 0.005, bevelSegments: 2 }), crystal(0xffe3b0)), part(loop,gold,0.116))
   const curve = new THREE.CurvePath()
   curve.add(new THREE.LineCurve3(new THREE.Vector3(-0.035,-0.11,0),new THREE.Vector3(-0.035,0.055,0)))
   const hook = Array.from({ length: 13 }, (_, i) => {
@@ -99,6 +156,10 @@ function ornamentDesigns() {
   const tube = new THREE.TubeGeometry(curve,64,0.016,12,false)
   for (let i = 0; i < 16; i++) tube.addGroup(i * 288,288,i % 2)
   const cane = group(part(tube,[ivory,ruby]))
+  const locket = part(new THREE.SphereGeometry(0.054, 24, 16), crystal(0xffe4d8))
+  locket.scale.z = 0.46
+  locket.position.set(0.025, -0.038, 0)
+  cane.add(locket)
   return [bell, ball, star, cane]
 }
 
@@ -167,6 +228,12 @@ export function createChristmasTree(container, { photos = [], cardCount = 16 } =
   const keyLight = new THREE.DirectionalLight(0xffe4ac, 3)
   keyLight.position.set(-2, 4, 3); scene.add(keyLight)
   const designs = ornamentDesigns()
+  const inserts = photoInserts(photos)
+  const disc = new THREE.CircleGeometry(1, 48)
+  const bezel = new THREE.TorusGeometry(1, 0.026, 8, 48)
+  const champagne = new THREE.MeshPhongMaterial({ color: 0xe6c99d, shininess: 80 })
+  // Photo window center, depth and radius for each glass silhouette.
+  const windows = [[0,-0.013,0,0.052],[0,0,0,0.068],[0,0,0.009,0.044],[0.025,-0.038,0,0.047]]
   const hitGeometry = new THREE.SphereGeometry(0.115,12,8)
   const invisible = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false })
 
@@ -177,6 +244,16 @@ export function createChristmasTree(container, { photos = [], cardCount = 16 } =
     const cloud = new THREE.Vector3(...cloudPoint(0.9, 2.2)); cloud.y = THREE.MathUtils.clamp(cloud.y, -1.0, 1.45)
     m.userData = { index: photos.length ? i % photos.length : -1, tree: new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r), cloud, hover: 0, seed: Math.random() }
     m.userData.fallTime = 0
+    if (inserts.length) {
+      const [x,y,z,radius] = windows[i % designs.length]
+      const insert = new THREE.Mesh(disc, inserts[m.userData.index])
+      const frame = new THREE.Mesh(bezel, champagne)
+      for (const piece of [insert, frame]) {
+        piece.position.set(x, y, z)
+        piece.scale.setScalar(radius)
+        m.add(piece)
+      }
+    }
     const hit = new THREE.Mesh(hitGeometry, invisible)
     m.add(hit)
     root.add(m); cards.push(m); pickables.push(hit)
@@ -227,7 +304,7 @@ export function createChristmasTree(container, { photos = [], cardCount = 16 } =
       }
       m.position.lerpVectors(tmp, u.tree, k)
       u.hover += ((highlighted ? 1 : 0) - u.hover) * 0.2
-      const scale = THREE.MathUtils.lerp(2.25 * edge, 1, k)
+      const scale = THREE.MathUtils.lerp(2.85 * edge, 1.12, k)
       m.visible = scale > 0.025
       m.scale.setScalar(scale * (1 + u.hover * 0.26))
       m.lookAt(camera.position)
