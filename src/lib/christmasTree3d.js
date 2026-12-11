@@ -1,6 +1,7 @@
 // 回忆圣诞树（three.js）：发光粒子树 + 粉青白螺旋彩带 + 树顶星星 + 底部旋转光环 + 下雪。
-// 张掌时照片飘落，聚合时照片淡出，显示粒子树。
+// 张掌时玻璃挂饰在雪中飘落，握拳时挂回粒子树上，每件挂饰里封着一张照片。
 import * as THREE from 'three'
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 
 const TAU = Math.PI * 2
 const rnd = (a, b) => a + Math.random() * (b - a)
@@ -63,57 +64,31 @@ function makeMorphPoints(list, uniforms) {
   return new THREE.Points(g, new THREE.ShaderMaterial({ vertexShader: VS, fragmentShader: FS, uniforms, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }))
 }
 
-// Thin glass: clear through the center, colored reflections at grazing angles.
-function crystal(tint) {
-  return new THREE.ShaderMaterial({
-    uniforms: { tint: { value: new THREE.Color(tint) } },
-    transparent: true, depthWrite: false,
-    vertexShader: `
-      varying vec3 eye, normalEye;
-      void main() {
-        vec4 mv = modelViewMatrix * vec4(position, 1.);
-        eye = -mv.xyz;
-        normalEye = normalMatrix * normal;
-        gl_Position = projectionMatrix * mv;
-      }`,
-    fragmentShader: `
-      uniform vec3 tint;
-      varying vec3 eye, normalEye;
-      void main() {
-        vec3 n = normalize(normalEye), v = normalize(eye);
-        float edge = pow(1. - abs(dot(n, v)), 2.1);
-        vec3 r = reflect(-v, n);
-        float shine = exp(-45. * pow(r.x + .43, 2.) - 6. * pow(r.y - .51, 2.)) * max(r.z, 0.);
-        float strip = smoothstep(.93, .99, dot(r, normalize(vec3(.85,.18,.45))));
-        gl_FragColor = vec4(mix(tint, vec3(1.), shine + .25 * strip),
-          clamp(.14 + .83 * edge + .58 * shine + .30 * strip, 0., .92));
-        #include <colorspace_fragment>
-      }`
-  })
+// 玻璃挂饰：物理材质的薄壁淡色玻璃，带折射和环境反光；照片是封在挂饰中间的一张相片。
+// HAZE 是玻璃的乳白程度：0 为完全清透，调高后照片更朦胧，指向挂饰时会变回清透。
+const HAZE = 0
+
+// 摄影棚反射环境：玻璃和金属上那几块亮窗一样的反光，是看起来像真东西的关键
+function studioEnvironment(renderer) {
+  const pmrem = new THREE.PMREMGenerator(renderer), room = new RoomEnvironment()
+  const texture = pmrem.fromScene(room, 0.04).texture
+  pmrem.dispose(); room.dispose()
+  return texture
 }
 
-// A square, center-cropped thumbnail; the full resolution photo stays in the album.
-function photoInserts(photos) {
+// 正方形照片。竖图稍微往上取，人像的脸更容易留在挂饰中间。原图仍然留在相册里。
+function photoTextures(photos) {
   const cache = new Map()
   return photos.map(({ url }) => {
     if (cache.has(url)) return cache.get(url)
     const canvas = document.createElement('canvas')
-    canvas.width = canvas.height = 256
-    const ctx = canvas.getContext('2d')
+    canvas.width = canvas.height = 512
     const texture = new THREE.CanvasTexture(canvas)
     texture.colorSpace = THREE.SRGBColorSpace
     const image = new Image()
     image.onload = () => {
-      const side = Math.min(image.naturalWidth, image.naturalHeight)
-      ctx.drawImage(image, (image.naturalWidth - side) / 2, (image.naturalHeight - side) / 2,
-        side, side, 0, 0, 256, 256)
-      // Fade the edges of the small print into the surrounding glass.
-      const fade = ctx.createRadialGradient(128, 128, 40, 128, 128, 150)
-      fade.addColorStop(0, '#fff')
-      fade.addColorStop(1, 'transparent')
-      ctx.globalCompositeOperation = 'destination-in'
-      ctx.fillStyle = fade
-      ctx.fillRect(0, 0, 256, 256)
+      const w = image.naturalWidth, h = image.naturalHeight, side = Math.min(w, h)
+      canvas.getContext('2d').drawImage(image, (w - side) / 2, (h - side) * (h > w ? .35 : .5), side, side, 0, 0, 512, 512)
       texture.needsUpdate = true
     }
     image.src = url
@@ -122,77 +97,95 @@ function photoInserts(photos) {
   })
 }
 
-function starOutline() {
+function starOutline(outer = 0.105, inner = 0.047) {
   const shape = new THREE.Shape()
   for (let i = 0; i < 10; i++) {
-    const angle = Math.PI / 2 + i * Math.PI / 5, radius = i % 2 ? 0.044 : 0.102
+    const angle = Math.PI / 2 + i * Math.PI / 5, radius = i % 2 ? inner : outer
     shape[i ? 'lineTo' : 'moveTo'](radius * Math.cos(angle), radius * Math.sin(angle))
   }
   shape.closePath()
   return shape
 }
 
-// Project the photo into the ornament silhouette at its original aspect ratio.
-function photoWindow(shape) {
-  const geometry = new THREE.ShapeGeometry(shape, 32)
-  geometry.computeBoundingBox()
-  const { min, max } = geometry.boundingBox
-  const size = Math.max(max.x - min.x, max.y - min.y)
+// 旋转体轮廓先过一条样条，玻璃的外形才圆润
+const smooth = profile => new THREE.SplineCurve(profile.map(([r, y]) => new THREE.Vector2(r, y))).getPoints(64)
+const lathe = profile => new THREE.LatheGeometry(smooth(profile), 64)
+
+// 相片按旋转体轮廓往里收一点，正好装在玻璃里
+function insetOutline(profile, inset) {
+  const right = smooth(profile).filter(p => p.x > inset + 0.004).map(p => new THREE.Vector2(p.x - inset, p.y))
+  const shape = new THREE.Shape(right)
+  for (let i = right.length - 1; i >= 0; i--) shape.lineTo(-right[i].x, right[i].y)
+  shape.closePath()
+  return shape
+}
+
+// 照片铺满造型外框：取中间的正方形
+function photoCard(shape, [cx, cy, size]) {
+  const geometry = new THREE.ShapeGeometry(shape, 48)
   const pos = geometry.attributes.position, uv = geometry.attributes.uv
-  for (let i = 0; i < pos.count; i++) {
-    uv.setXY(i, 0.5 + (pos.getX(i) - (min.x + max.x)/2) / size,
-      0.5 + (pos.getY(i) - (min.y + max.y)/2) / size)
-  }
+  for (let i = 0; i < pos.count; i++) uv.setXY(i, 0.5 + (pos.getX(i) - cx) / size, 0.5 + (pos.getY(i) - cy) / size)
   return geometry
 }
 
+// 挂饰金属帽：一圈压纹
+function crimpedCap(r, h) {
+  const geometry = new THREE.CylinderGeometry(r, r * 1.08, h, 64, 3)
+  const pos = geometry.attributes.position
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), z = pos.getZ(i), d = Math.hypot(x, z)
+    if (d < r * 0.98) continue
+    const k = 1 + 0.045 * Math.cos(Math.atan2(z, x) * 18)
+    pos.setX(i, x * k); pos.setZ(i, z * k)
+  }
+  geometry.computeVertexNormals()
+  return geometry
+}
+
+// 四种挂饰：body 是玻璃外形，card 是里面的照片，box 是照片外框，tints 是轮流使用的玻璃颜色
 function ornamentDesigns() {
-  const enamel = color => new THREE.MeshPhongMaterial({ color, shininess: 85, specular: 0xfff2df, side: THREE.DoubleSide })
-  const gold = enamel(0xb99c75), ruby = crystal(0xf5a1b2), ivory = crystal(0xe1f4ff)
-  const group = (...parts) => { const g = new THREE.Group(); g.add(...parts); return g }
-  function part(geometry, material, y = 0) {
-    const mesh = new THREE.Mesh(geometry, material)
+  const metal = new THREE.MeshStandardMaterial({ color: 0xf0cd84, metalness: 1, roughness: 0.14, envMapIntensity: 2 })
+  const loop = new THREE.TorusGeometry(0.016, 0.0022, 10, 32)
+  function fitting(geometry, y) {
+    const mesh = new THREE.Mesh(geometry, metal)
     mesh.position.y = y
     return mesh
   }
-  const loop = new THREE.TorusGeometry(0.018, 0.0025, 8, 24)
-  const rim = [[0.079,-0.055],[0.089,-0.05],[0.09,-0.042],[0.072,-0.031],
-    [0.059,0.005],[0.055,0.035],[0.046,0.052],[0.027,0.065],[0,0.068]]
-  const bell = group(part(new THREE.LatheGeometry(rim.map(([r,y]) => new THREE.Vector2(r,y)), 32), crystal(0xffe1ad)),
-    part(loop, gold, 0.087), part(new THREE.SphereGeometry(0.015,16,12), gold,-0.061))
-  const stripe = part(new THREE.TorusGeometry(0.08,0.004,8,32), gold)
-  stripe.rotation.x = Math.PI / 2
-  stripe.position.y = -0.056
-  stripe.scale.setScalar(0.74)
-  const ball = group(part(new THREE.SphereGeometry(0.081,24,16), ruby), stripe,
-    part(new THREE.CylinderGeometry(0.024,0.03,0.022,12), gold,0.083), part(loop,gold,0.108))
-  const outline = starOutline()
-  const star = group(part(new THREE.ExtrudeGeometry(outline, { depth: 0.019, bevelThickness: 0.006,
-    bevelSize: 0.005, bevelSegments: 2 }), crystal(0xffe3b0)), part(loop,gold,0.116))
-  const curve = new THREE.CurvePath()
-  curve.add(new THREE.LineCurve3(new THREE.Vector3(-0.035,-0.11,0),new THREE.Vector3(-0.035,0.055,0)))
-  const hook = Array.from({ length: 13 }, (_, i) => {
-    const a = Math.PI * (1 - i / 12)
-    return new THREE.Vector3(0.007 + 0.042 * Math.cos(a), 0.055 + 0.042 * Math.sin(a), 0)
+
+  const bellProfile = [[0.093,-0.06],[0.094,-0.054],[0.084,-0.044],[0.07,-0.03],[0.061,-0.01],[0.056,0.014],
+    [0.054,0.036],[0.047,0.055],[0.033,0.069],[0.016,0.077],[0.001,0.079]]
+  const dropProfile = [[0.001,-0.138],[0.01,-0.12],[0.027,-0.09],[0.046,-0.056],[0.059,-0.026],[0.063,-0.002],
+    [0.059,0.024],[0.047,0.047],[0.031,0.064],[0.018,0.074],[0.001,0.078]]
+  const circle = new THREE.Shape(); circle.absarc(0, 0, 0.077, 0, TAU)
+  const ball = { body: new THREE.SphereGeometry(0.08, 64, 48), card: circle, box: [0, 0, 0.15],
+    parts: [fitting(crimpedCap(0.021, 0.022), 0.083), fitting(loop, 0.104)],
+    tints: ['#ffffff', '#ffd9df', '#d6ecff', '#fff0c9'] }
+  const bell = { body: lathe(bellProfile), card: insetOutline(bellProfile, 0.005), box: [0, 0.01, 0.17],
+    parts: [fitting(new THREE.SphereGeometry(0.013, 24, 16), -0.064), fitting(crimpedCap(0.012, 0.012), 0.084), fitting(loop, 0.101)],
+    tints: ['#fff0c9', '#ffd9df', '#ffffff', '#e9e0ff'] }
+  const star = { body: new THREE.ExtrudeGeometry(starOutline(), { depth: 0.024, bevelThickness: 0.012, bevelSize: 0.008, bevelSegments: 4 }).translate(0, 0, -0.012),
+    card: starOutline(0.104, 0.046), box: [0, 0.004, 0.19],
+    parts: [fitting(loop, 0.128)],
+    tints: ['#fff4d6', '#d6ecff', '#ffffff', '#fff0c9'] }
+  const drop = { body: lathe(dropProfile), card: insetOutline(dropProfile, 0.005), box: [0, -0.03, 0.13],
+    parts: [fitting(crimpedCap(0.016, 0.018), 0.083), fitting(loop, 0.1), fitting(new THREE.SphereGeometry(0.006, 16, 12), -0.141)],
+    tints: ['#e9e0ff', '#dcf5e8', '#ffd9df', '#ffffff'] }
+  for (const design of [ball, bell, star, drop]) design.card = photoCard(design.card, design.box)
+  return [bell, ball, star, drop]
+}
+
+function glassMaterial(tint) {
+  return new THREE.MeshPhysicalMaterial({
+    color: tint, metalness: 0, roughness: 0.04, transmission: 1 - HAZE, thickness: 0.006, ior: 1.45,
+    clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 1.6, depthWrite: false,
   })
-  curve.add(new THREE.CatmullRomCurve3(hook))
-  const tube = new THREE.TubeGeometry(curve,64,0.016,12,false)
-  for (let i = 0; i < 16; i++) tube.addGroup(i * 288,288,i % 2)
-  const cane = group(part(tube,[ivory,ruby]))
-  const locket = part(new THREE.SphereGeometry(0.054, 24, 16), crystal(0xffe4d8))
-  locket.scale.z = 0.46
-  locket.position.set(0.025, -0.038, 0)
-  locket.scale.set(0.72, 1.1, 0.36)
-  const chain = part(new THREE.TorusGeometry(0.009,0.002,6,16), gold,0.027)
-  chain.position.x = 0.025
-  cane.add(locket, chain)
-  return [bell, ball, star, cane]
 }
 
 export function createChristmasTree(container, { photos = [], cardCount = 12 } = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: true })
   renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1))
   renderer.setClearColor(0x090f1a)
+  renderer.toneMapping = THREE.NeutralToneMapping
   container.appendChild(renderer.domElement)
   const scene = new THREE.Scene()
   const backdrop = document.createElement('canvas')
@@ -207,6 +200,7 @@ export function createChristmasTree(container, { photos = [], cardCount = 12 } =
   const root = new THREE.Group(); scene.add(root)
   const uniforms = { uBlend: { value: 0 }, uTime: { value: 0 }, uScale: { value: 300 }, uOpacity: { value: 1 } }
   const small = Math.min(container.clientWidth, container.clientHeight) < 500
+  renderer.transmissionResolutionScale = small ? 0.75 : 1
 
   // 树身：圆锥里的蓝绿光点，越靠外越密
   const body = []
@@ -253,56 +247,41 @@ export function createChristmasTree(container, { photos = [], cardCount = 12 } =
     g.fillStyle = '#fffdf5'; g.beginPath(); for (let k = 0; k < 10; k++) { const r = k % 2 ? 22 : 54, a = k * Math.PI / 5 - Math.PI / 2; g.lineTo(128 + r * Math.cos(a), 128 + r * Math.sin(a)) } g.closePath(); g.fill()
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t
   })()
-  const star = new THREE.Sprite(new THREE.SpriteMaterial({ map: starTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }))
+  const star = new THREE.Sprite(new THREE.SpriteMaterial({ map: starTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }))
   star.position.set(0, H1 + 0.12, 0); star.scale.setScalar(0.55); root.add(star)
 
-  // 合照卡片：散开时飘落，聚拢时淡出
+  // 玻璃挂饰：散开时在雪中飘落，聚拢时挂回树上，每件对应一张照片
   const cards = [], pickables = []
-  scene.add(new THREE.HemisphereLight(0xfff2cf, 0x62455e, 1.8))
-  const keyLight = new THREE.DirectionalLight(0xffe4ac, 3)
+  scene.environment = studioEnvironment(renderer)
+  scene.add(new THREE.HemisphereLight(0xfff2cf, 0x3a3150, 0.5))
+  const keyLight = new THREE.DirectionalLight(0xffe4ac, 2)
   keyLight.position.set(-2, 4, 3); scene.add(keyLight)
   const designs = ornamentDesigns()
-  const inserts = photoInserts(photos)
-  const bellWindow = new THREE.Shape()
-  bellWindow.moveTo(-.073,-.04)
-  bellWindow.bezierCurveTo(-.033,.006,-.061,.051,0,.055)
-  bellWindow.bezierCurveTo(.061,.051,.033,.006,.073,-.04)
-  bellWindow.quadraticCurveTo(0,-.049,-.073,-.04)
-  const oval = (x,y,rx,ry) => {
-    const shape = new THREE.Shape()
-    shape.absellipse(x,y,rx,ry,0,Math.PI*2,false,0)
-    return photoWindow(shape)
-  }
-  const windows = [photoWindow(bellWindow), oval(0,0,.071,.071),
-    photoWindow(starOutline()).scale(.87,.87,1), oval(.025,-.038,.032,.051)]
-  const hitGeometry = new THREE.SphereGeometry(0.115,12,8)
+  const textures = photoTextures(photos)
+  const hitGeometry = new THREE.SphereGeometry(0.115, 12, 8)
   const invisible = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false })
 
   const n = photos.length ? Math.max(cardCount, photos.length) : cardCount
   for (let i = 0; i < n; i++) {
-    const m = designs[i % designs.length].clone()
+    // 每轮四件挂饰换一次造型顺序，同一张照片会出现在不同造型里
+    const round = Math.floor(i / designs.length), design = designs[(i + round) % designs.length]
+    const index = photos.length ? i % photos.length : -1
     const t = (i + 0.5) / n, y = H0 + 0.25 + t * (H1 - H0 - 0.55), a = t * 3.3 * TAU + 0.6, r = radiusAt(y) + 0.06
     const angle = i * TAU / n
     const cloud = new THREE.Vector3(1.45 * Math.cos(angle), 1.45 - 2.9 * ((i * 0.618034) % 1),
       1.05 * Math.sin(angle))
-    m.userData = { index: photos.length ? i % photos.length : -1, tree: new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r), cloud, hover: 0, seed: (i * 0.618034 + 0.11) % 1 }
-    m.userData.fallTime = 0
-    if (inserts.length) {
-      const kind = i % designs.length
-      const print = new THREE.MeshBasicMaterial({
-        map: inserts[m.userData.index], transparent: true, opacity: 0.13, depthWrite: false, toneMapped: false,
-      })
-      const insert = new THREE.Mesh(windows[kind], print)
-      insert.scale.setScalar(0.8)
-      if (kind === 3) insert.position.set(0.005, -0.0076, 0)
-      m.userData.print = print
-      insert.position.z = kind === 2 ? 0.01 : 0
-      m.add(insert)
-    }
+    const seed = (i * 0.618034 + 0.11) % 1
+    const glass = glassMaterial(design.tints[round % design.tints.length])
+    const m = new THREE.Group()
     const hit = new THREE.Mesh(hitGeometry, invisible)
-    m.add(hit)
+    m.add(...design.parts.map(part => part.clone()), new THREE.Mesh(design.body, glass), hit)
+    let print = null
+    if (index >= 0) {
+      print = new THREE.MeshBasicMaterial({ map: textures[index], color: 0xd9d9d9, toneMapped: false })
+      m.add(new THREE.Mesh(design.card, print))
+    }
+    m.userData = { index, glass, print, tree: new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r), cloud, hover: 0, seed, fallTime: 0 }
     root.add(m); cards.push(m); pickables.push(hit)
-
   }
 
   // 状态
@@ -333,7 +312,7 @@ export function createChristmasTree(container, { photos = [], cardCount = 12 } =
     // 雪
     for (let i = 0; i < snowN; i++) { sp[i * 3 + 1] -= calm ? 0 : sv[i]; sp[i * 3] += Math.sin(t + ssd[i] * 20) * 0.001; if (sp[i * 3 + 1] < -2) sp[i * 3 + 1] = 2.6 }
     snowGeo.attributes.position.needsUpdate = true
-    // 卡片：在树上和云里之间插值；散开时朝向镜头
+    // 挂饰：在树上和云里之间插值；始终朝向镜头
 
     cards.forEach(m => {
       const u = m.userData, k0 = THREE.MathUtils.clamp(blend * 1.6 - u.seed * 0.6, 0, 1), k = k0 * k0 * (3 - 2 * k0)
@@ -349,8 +328,10 @@ export function createChristmasTree(container, { photos = [], cardCount = 12 } =
       }
       m.position.lerpVectors(tmp, u.tree, k)
       u.hover += ((highlighted ? 1 : 0) - u.hover) * 0.2
-      if (u.print) u.print.opacity = THREE.MathUtils.lerp(0.13, 0.48, u.hover)
-      const scale = THREE.MathUtils.lerp(2.85 * edge, 1.12, k)
+      u.glass.roughness = THREE.MathUtils.lerp(0.04, 0.01, u.hover)
+      u.glass.transmission = THREE.MathUtils.lerp(1 - HAZE, 1, u.hover)
+      if (u.print) u.print.color.setScalar(THREE.MathUtils.lerp(0.85, 1, u.hover))
+      const scale = THREE.MathUtils.lerp(2.85 * edge, 1.38, k)
       m.visible = scale > 0.025
       m.scale.setScalar(scale * (1 + u.hover * 0.26))
       m.lookAt(camera.position)
@@ -387,7 +368,8 @@ export function createChristmasTree(container, { photos = [], cardCount = 12 } =
       })
       geometries.forEach(g => g.dispose())
       materials.forEach(m => { m.map?.dispose(); m.dispose() })
-      scene.background.dispose(); renderer.dispose(); renderer.domElement.remove()
+      new Set(textures).forEach(texture => texture.dispose())
+      scene.environment.dispose(); scene.background.dispose(); renderer.dispose(); renderer.domElement.remove()
     },
   }
 }

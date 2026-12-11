@@ -81,7 +81,7 @@ export default function ChristmasTree({ onDone, photos = samplePhotos }) {
     <div className="roomstage tree-stage" ref={stage} data-shape={gathered ? 'tree' : 'scattered'}
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
       onPointerLeave={e => { if (e.pointerType === 'mouse' && hands.status !== 'on') api.current?.hoverAt(null) }}
-      role="img" aria-label="由发光粒子组成的圣诞树，粉青白的彩带螺旋绕上去，树顶有星星，张开手掌后铃铛、彩球、星星和拐杖糖在雪中飘落">
+      role="img" aria-label="由发光粒子组成的圣诞树，粉青白的彩带螺旋绕上去，树顶有星星，张开手掌后封着照片的玻璃铃铛、彩球、星星和水滴挂饰在雪中飘落">
       {mode === 'loading' && <p className="boxmsg">圣诞树正在亮起来…</p>}
       {mode === 'error' && <p className="boxmsg">请开启浏览器硬件加速，或使用支持 WebGL 2 的浏览器。</p>}
       <p className="tree-title-text" aria-hidden="true">Merry Christmas</p>
